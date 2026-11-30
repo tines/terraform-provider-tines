@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -90,8 +91,9 @@ func (r *storyResource) Metadata(ctx context.Context, req resource.MetadataReque
 
 const STORY_RESOURCE_DESCRIPTION = `
 A Tines Story resource can be managed either via a Story JSON export file, or by setting configuration values on the resource.
-We recommend managing Stories via JSON export files if you rely on Terraform to manage change control for storyboard content. Otherwise, if
-you use Tines' built-in Change Control feature, we recommend only enforcing configuration values via Terraform.
+With Tines change control enabled, Terraform reads the live story. Updates to shared settings such as the team, folder, and lock
+apply to the story as a whole. Edit draft-specific settings in a Tines draft and promote it through change control.
+Importing a JSON export into a change-controlled story creates a draft for review.
 `
 
 // Schema defines the schema for the resource.
@@ -441,9 +443,8 @@ func (r *storyResource) Create(ctx context.Context, req resource.CreateRequest, 
 		}
 	}
 
-	// Populate all the computed values in the plan.
 	tflog.Info(ctx, "Populating new plan values")
-	diags = r.convertStoryToPlan(ctx, &plan, story)
+	diags = r.setStoryMutationState(ctx, &plan, story)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -528,7 +529,11 @@ func (r *storyResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	} else {
 		var storyUpdate tines.Story
 		var err error
-		diags = r.convertPlanToStory(ctx, &plan, &storyUpdate)
+		if state.ChangeControlEnabled.ValueBool() {
+			diags = changeControlledStoryUpdate(&plan, &state, &storyUpdate)
+		} else {
+			diags = r.convertPlanToStory(ctx, &plan, &storyUpdate)
+		}
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -543,8 +548,7 @@ func (r *storyResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
-	// Populate all the computed values in the plan.
-	diags = r.convertStoryToPlan(ctx, &plan, story)
+	diags = r.setStoryMutationState(ctx, &plan, story)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -741,6 +745,58 @@ func (r *storyResource) convertPlanToStory(ctx context.Context, plan *storyResou
 	}
 
 	return diags
+}
+
+func changeControlledStoryUpdate(plan, state *storyResourceModel, story *tines.Story) (diags diag.Diagnostics) {
+	for _, field := range []struct {
+		name        string
+		plan, state attr.Value
+	}{
+		{"name", plan.Name, state.Name},
+		{"description", plan.Description, state.Description},
+		{"keep_events_for", plan.KeepEventsFor, state.KeepEventsFor},
+		{"disabled", plan.Disabled, state.Disabled},
+		{"priority", plan.Priority, state.Priority},
+		{"send_to_story_enabled", plan.STSEnabled, state.STSEnabled},
+		{"send_to_story_access_source", plan.STSAccessSource, state.STSAccessSource},
+		{"send_to_story_access", plan.STSAccess, state.STSAccess},
+		{"shared_team_slugs", plan.SharedTeamSlugs, state.SharedTeamSlugs},
+		{"send_to_story_skill_use_requires_confirmation", plan.STSSkillConfirmation, state.STSSkillConfirmation},
+		{"entry_agent_id", plan.EntryAgentID, state.EntryAgentID},
+		{"exit_agents", plan.ExitAgents, state.ExitAgents},
+	} {
+		if storyAttributeChanged(field.plan, field.state) {
+			diags.AddAttributeError(path.Root(field.name), "Story setting requires a draft",
+				"Change this setting in a Tines draft and promote it through change control before applying Terraform.")
+		}
+	}
+
+	if storyAttributeChanged(plan.TeamID, state.TeamID) {
+		story.TeamID = int(plan.TeamID.ValueInt64())
+	}
+	if storyAttributeChanged(plan.FolderID, state.FolderID) {
+		story.FolderID = int(plan.FolderID.ValueInt64())
+	}
+	if storyAttributeChanged(plan.Locked, state.Locked) {
+		story.Locked = plan.Locked.ValueBool()
+	}
+	return diags
+}
+
+func storyAttributeChanged(plan, state attr.Value) bool {
+	return !plan.IsNull() && !plan.IsUnknown() && !plan.Equal(state)
+}
+
+func (r *storyResource) setStoryMutationState(ctx context.Context, plan *storyResourceModel, story *tines.Story) (diags diag.Diagnostics) {
+	if story.Mode == "TEST" {
+		liveStory, err := r.client.GetStory(ctx, story.ID)
+		if err != nil {
+			diags.AddError("Unable to read the live story after a write", err.Error())
+			return diags
+		}
+		story = liveStory
+	}
+	return r.convertStoryToPlan(ctx, plan, story)
 }
 
 // This is reused in both the Create and Update methods.

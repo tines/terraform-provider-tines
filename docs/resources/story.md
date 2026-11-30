@@ -3,15 +3,17 @@ page_title: "tines_story Resource - terraform-provider-tines"
 subcategory: ""
 description: |-
   A Tines Story resource can be managed either via a Story JSON export file, or by setting configuration values on the resource.
-  We recommend managing Stories via JSON export files if you rely on Terraform to manage change control for storyboard content. Otherwise, if
-  you use Tines' built-in Change Control feature, we recommend only enforcing configuration values via Terraform.
+  With Tines change control enabled, Terraform reads the live story. Updates to shared settings such as the team, folder, and lock
+  apply to the story as a whole. Edit draft-specific settings in a Tines draft and promote it through change control.
+  Importing a JSON export into a change-controlled story creates a draft for review.
 ---
 
 # tines_story (Resource)
 
 A Tines Story resource can be managed either via a Story JSON export file, or by setting configuration values on the resource.
-We recommend managing Stories via JSON export files if you rely on Terraform to manage change control for storyboard content. Otherwise, if
-you use Tines' built-in Change Control feature, we recommend only enforcing configuration values via Terraform.
+With Tines change control enabled, Terraform reads the live story. Updates to shared settings such as the team, folder, and lock
+apply to the story as a whole. Edit draft-specific settings in a Tines draft and promote it through change control.
+Importing a JSON export into a change-controlled story creates a draft for review.
 
 ## Example Usage
 
